@@ -1,0 +1,104 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sugar-factory-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sugar_factory_db}
+      POSTGRES_USER: ${POSTGRES_USER:-sugar_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sugar_dev_password_change_me}
+      TZ: Asia/Kolkata
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema/001_initial_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sugar_admin} -d ${POSTGRES_DB:-sugar_factory_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sugar_internal
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: mcp-server/Dockerfile
+    container_name: sugar-factory-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      MCP_PORT: 3002
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sugar_admin}:${POSTGRES_PASSWORD:-sugar_dev_password_change_me}@postgres:5432/${POSTGRES_DB:-sugar_factory_db}?schema=public
+      APP_TIMEZONE: Asia/Kolkata
+    ports:
+      - "${MCP_PORT:-3002}:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3002/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sugar_internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: sugar-factory-backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: true
+      - path: API.env
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      BACKEND_PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sugar_admin}:${POSTGRES_PASSWORD:-sugar_dev_password_change_me}@postgres:5432/${POSTGRES_DB:-sugar_factory_db}?schema=public
+      MCP_SERVER_URL: http://mcp-server:3002/mcp
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      APP_TIMEZONE: Asia/Kolkata
+    ports:
+      - "${BACKEND_PORT:-3001}:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mcp-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sugar_internal
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3001/api}
+    container_name: sugar-factory-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - sugar_internal
+
+volumes:
+  postgres_data:
+
+networks:
+  sugar_internal:
+    driver: bridge

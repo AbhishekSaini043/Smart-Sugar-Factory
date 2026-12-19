@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+**/dist/
+build/
+**/build/
+*.tsbuildinfo
+
+# Environment files & secrets
+.env
+.env.*
+*.env
+!.env.example
+**/.env
+**/.env.*
+**/*.env
+!**/.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Coverage & testing
+coverage/
+**/coverage/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Prisma generated artifacts (if placed outside node_modules)
+*.db
+*.sqlite
+.pgdata/
+
+# Terraform / Cloud state
+*.tfstate
+*.tfstate.*
+.aws/

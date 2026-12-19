@@ -1,0 +1,52 @@
+{
+  "family": "smart-sugar-factory-backend",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::<AWS_ACCOUNT_ID>:role/SmartSugarFactoryEcsExecutionRole",
+  "taskRoleArn": "arn:aws:iam::<AWS_ACCOUNT_ID>:role/SmartSugarFactoryBackendTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "backend",
+      "image": "<AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/smart-sugar-factory-backend:latest",
+      "essential": true,
+      "portMappings": [{ "containerPort": 3001, "protocol": "tcp" }],
+      "environment": [
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "BACKEND_PORT", "value": "3001" },
+        { "name": "APP_TIMEZONE", "value": "Asia/Kolkata" },
+        { "name": "APP_CURRENCY", "value": "INR" },
+        { "name": "COOKIE_SECURE", "value": "true" },
+        { "name": "COOKIE_SAME_SITE", "value": "none" },
+        { "name": "OPENAI_MODEL", "value": "gpt-4.1-mini" },
+        { "name": "MCP_SERVER_URL", "value": "http://mcp.sugar.local:3002/mcp" },
+        { "name": "FRONTEND_ORIGIN", "value": "https://<CLOUDFRONT_DOMAIN>" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "valueFrom": "arn:aws:secretsmanager:<AWS_REGION>:<AWS_ACCOUNT_ID>:secret:smart-sugar-factory/app:DATABASE_URL::" },
+        { "name": "JWT_ACCESS_SECRET", "valueFrom": "arn:aws:secretsmanager:<AWS_REGION>:<AWS_ACCOUNT_ID>:secret:smart-sugar-factory/app:JWT_ACCESS_SECRET::" },
+        { "name": "JWT_REFRESH_SECRET", "valueFrom": "arn:aws:secretsmanager:<AWS_REGION>:<AWS_ACCOUNT_ID>:secret:smart-sugar-factory/app:JWT_REFRESH_SECRET::" },
+        { "name": "FIELD_ENCRYPTION_KEY", "valueFrom": "arn:aws:secretsmanager:<AWS_REGION>:<AWS_ACCOUNT_ID>:secret:smart-sugar-factory/app:FIELD_ENCRYPTION_KEY::" },
+        { "name": "MCP_SERVICE_TOKEN", "valueFrom": "arn:aws:secretsmanager:<AWS_REGION>:<AWS_ACCOUNT_ID>:secret:smart-sugar-factory/app:MCP_SERVICE_TOKEN::" },
+        { "name": "MCP_USER_CONTEXT_SECRET", "valueFrom": "arn:aws:secretsmanager:<AWS_REGION>:<AWS_ACCOUNT_ID>:secret:smart-sugar-factory/app:MCP_USER_CONTEXT_SECRET::" },
+        { "name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:<AWS_REGION>:<AWS_ACCOUNT_ID>:secret:smart-sugar-factory/app:OPENAI_API_KEY::" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/smart-sugar-factory-backend",
+          "awslogs-region": "<AWS_REGION>",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "healthCheck": {
+        "command": ["CMD-SHELL", "wget -qO- http://localhost:3001/api/health || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 20
+      }
+    }
+  ]
+}

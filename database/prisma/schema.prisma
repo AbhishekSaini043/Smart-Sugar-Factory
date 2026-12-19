@@ -1,0 +1,502 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum RoleName {
+  SUPER_ADMIN
+  FACTORY_ADMIN
+  EMPLOYEE
+  ACCOUNTS_MANAGER
+  DATA_ENTRY_OPERATOR
+}
+
+enum FarmerStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum SeasonStatus {
+  UPCOMING
+  ACTIVE
+  CLOSED
+}
+
+enum LandStatus {
+  ACTIVE
+  FALLOW
+  HARVESTED
+}
+
+enum QualityGrade {
+  A
+  B
+  C
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+}
+
+enum PaymentTransactionType {
+  ADVANCE
+  INSTALLMENT
+  FINAL_SETTLEMENT
+  ADJUSTMENT
+}
+
+enum PaymentMode {
+  NEFT
+  RTGS
+  IMPS
+  UPI
+  CHEQUE
+  CASH
+}
+
+enum ActorType {
+  USER
+  AI_AGENT
+  SYSTEM
+}
+
+enum ConfirmationStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  EXPIRED
+  EXECUTED
+  FAILED
+}
+
+// ============================================================================
+// RBAC & USERS
+// ============================================================================
+
+model Role {
+  id              String           @id @default(uuid()) @db.Uuid
+  name            RoleName         @unique
+  displayName     String           @map("display_name") @db.VarChar(80)
+  description     String?          @db.VarChar(255)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users           User[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id              String           @id @default(uuid()) @db.Uuid
+  code            String           @unique @db.VarChar(80)
+  module          String           @db.VarChar(50)
+  action          String           @db.VarChar(40)
+  description     String?          @db.VarChar(255)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  rolePermissions RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id                String         @id @default(uuid()) @db.Uuid
+  employeeCode      String         @unique @map("employee_code") @db.VarChar(30)
+  fullName          String         @map("full_name") @db.VarChar(120)
+  email             String         @unique @db.VarChar(160)
+  passwordHash      String         @map("password_hash") @db.VarChar(255)
+  phone             String?        @db.VarChar(20)
+  roleId            String         @map("role_id") @db.Uuid
+  assignedModules   String[]       @default([]) @map("assigned_modules")
+  isActive          Boolean        @default(true) @map("is_active")
+  lastLoginAt       DateTime?      @map("last_login_at") @db.Timestamptz(6)
+  deletedAt         DateTime?      @map("deleted_at") @db.Timestamptz(6)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  role              Role           @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  refreshTokens     RefreshToken[]
+  deliveries        SugarcaneDelivery[] @relation("DeliveryRecordedBy")
+  weighments        WeighmentRecord[]   @relation("WeighmentRecordedBy")
+  paymentsCreated   Payment[]           @relation("PaymentCreatedBy")
+  paymentTxns       PaymentTransaction[] @relation("TxnRecordedBy")
+  documentsUploaded FarmerDocument[]    @relation("DocumentUploadedBy")
+  settingsUpdated   FactorySettings[]   @relation("SettingsUpdatedBy")
+  auditLogs         AuditLog[]
+  confirmations     AiPendingConfirmation[]
+
+  @@index([roleId])
+  @@index([isActive, deletedAt])
+  @@map("users")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  userAgent  String?   @map("user_agent") @db.VarChar(255)
+  ipAddress  String?   @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ============================================================================
+// MASTER DATA & SETTINGS
+// ============================================================================
+
+model FactorySettings {
+  id                  String   @id @default(uuid()) @db.Uuid
+  factoryName         String   @map("factory_name") @db.VarChar(160)
+  factoryCode         String   @unique @map("factory_code") @db.VarChar(40)
+  defaultTaluka       String   @default("Kopargaon") @map("default_taluka") @db.VarChar(80)
+  defaultDistrict     String   @default("Ahilyanagar") @map("default_district") @db.VarChar(80)
+  defaultState        String   @default("Maharashtra") @map("default_state") @db.VarChar(80)
+  defaultPinCode      String   @default("423601") @map("default_pin_code") @db.VarChar(12)
+  country             String   @default("India") @db.VarChar(60)
+  currency            String   @default("INR") @db.VarChar(10)
+  timezone            String   @default("Asia/Kolkata") @db.VarChar(60)
+  weightUnit          String   @default("tonne") @map("weight_unit") @db.VarChar(20)
+  landUnit            String   @default("acre") @map("land_unit") @db.VarChar(20)
+  defaultRatePerTonne Decimal  @default(3150.00) @map("default_rate_per_tonne") @db.Decimal(14, 2)
+  contactPhone        String?  @map("contact_phone") @db.VarChar(30)
+  contactEmail        String?  @map("contact_email") @db.VarChar(160)
+  updatedById         String?  @map("updated_by_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updatedBy           User?    @relation("SettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("factory_settings")
+}
+
+model Village {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(100)
+  taluka    String       @default("Kopargaon") @db.VarChar(80)
+  district  String       @default("Ahilyanagar") @db.VarChar(80)
+  state     String       @default("Maharashtra") @db.VarChar(80)
+  pinCode   String       @map("pin_code") @db.VarChar(12)
+  isActive  Boolean      @default(true) @map("is_active")
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  farmers   Farmer[]
+  lands     FarmerLand[]
+
+  @@unique([name, taluka, district])
+  @@index([taluka, district])
+  @@map("villages")
+}
+
+model CropSeason {
+  id               String              @id @default(uuid()) @db.Uuid
+  code             String              @unique @db.VarChar(30)
+  name             String              @db.VarChar(100)
+  startDate        DateTime            @map("start_date") @db.Date
+  endDate          DateTime            @map("end_date") @db.Date
+  baseRatePerTonne Decimal             @map("base_rate_per_tonne") @db.Decimal(14, 2)
+  status           SeasonStatus        @default(ACTIVE)
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  farmers          Farmer[]
+  lands            FarmerLand[]
+  deliveries       SugarcaneDelivery[]
+  payments         Payment[]
+
+  @@index([status])
+  @@map("crop_seasons")
+}
+
+// ============================================================================
+// FARMERS & LAND
+// ============================================================================
+
+model Farmer {
+  id                   String              @id @default(uuid()) @db.Uuid
+  farmerCode           String              @unique @map("farmer_code") @db.VarChar(30)
+  fullName             String              @map("full_name") @db.VarChar(140)
+  fatherName           String              @map("father_name") @db.VarChar(140)
+  mobileNumber         String              @map("mobile_number") @db.VarChar(20)
+  address              String              @db.VarChar(300)
+  villageId            String?             @map("village_id") @db.Uuid
+  villageName          String              @map("village_name") @db.VarChar(100)
+  taluka               String              @default("Kopargaon") @db.VarChar(80)
+  district             String              @default("Ahilyanagar") @db.VarChar(80)
+  state                String              @default("Maharashtra") @db.VarChar(80)
+  pinCode              String              @map("pin_code") @db.VarChar(12)
+  aadhaarEncrypted     String?             @map("aadhaar_encrypted") @db.Text
+  aadhaarLast4         String?             @map("aadhaar_last4") @db.VarChar(4)
+  bankAccountEncrypted String?             @map("bank_account_encrypted") @db.Text
+  bankAccountLast4     String?             @map("bank_account_last4") @db.VarChar(4)
+  bankName             String?             @map("bank_name") @db.VarChar(120)
+  bankIfsc             String?             @map("bank_ifsc") @db.VarChar(20)
+  landAreaAcres        Decimal             @map("land_area_acres") @db.Decimal(10, 2)
+  sugarcaneVariety     String              @map("sugarcane_variety") @db.VarChar(80)
+  cropSeasonId         String?             @map("crop_season_id") @db.Uuid
+  cropSeasonLabel      String              @map("crop_season_label") @db.VarChar(60)
+  registrationDate     DateTime            @default(now()) @map("registration_date") @db.Date
+  status               FarmerStatus        @default(ACTIVE)
+  notes                String?             @db.Text
+  deletedAt            DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  village              Village?            @relation(fields: [villageId], references: [id], onDelete: SetNull)
+  cropSeason           CropSeason?         @relation(fields: [cropSeasonId], references: [id], onDelete: SetNull)
+  lands                FarmerLand[]
+  documents            FarmerDocument[]
+  deliveries           SugarcaneDelivery[]
+  weighments           WeighmentRecord[]
+  payments             Payment[]
+  paymentTransactions  PaymentTransaction[]
+
+  @@index([fullName])
+  @@index([villageName])
+  @@index([mobileNumber])
+  @@index([status, deletedAt])
+  @@index([registrationDate])
+  @@index([cropSeasonId])
+  @@map("farmers")
+}
+
+model FarmerLand {
+  id                  String      @id @default(uuid()) @db.Uuid
+  farmerId            String      @map("farmer_id") @db.Uuid
+  villageId           String?     @map("village_id") @db.Uuid
+  cropSeasonId        String?     @map("crop_season_id") @db.Uuid
+  surveyNumber        String      @map("survey_number") @db.VarChar(60)
+  areaAcres           Decimal     @map("area_acres") @db.Decimal(10, 2)
+  soilType            String      @map("soil_type") @db.VarChar(60)
+  irrigationType      String      @map("irrigation_type") @db.VarChar(60)
+  sugarcaneVariety    String      @map("sugarcane_variety") @db.VarChar(80)
+  plantationDate      DateTime?   @map("plantation_date") @db.Date
+  expectedHarvestDate DateTime?   @map("expected_harvest_date") @db.Date
+  status              LandStatus  @default(ACTIVE)
+  notes               String?     @db.VarChar(300)
+  deletedAt           DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  farmer              Farmer      @relation(fields: [farmerId], references: [id], onDelete: Restrict)
+  village             Village?    @relation(fields: [villageId], references: [id], onDelete: SetNull)
+  cropSeason          CropSeason? @relation(fields: [cropSeasonId], references: [id], onDelete: SetNull)
+
+  @@unique([farmerId, surveyNumber])
+  @@index([farmerId, deletedAt])
+  @@index([cropSeasonId])
+  @@map("farmer_land")
+}
+
+model FarmerDocument {
+  id           String   @id @default(uuid()) @db.Uuid
+  farmerId     String   @map("farmer_id") @db.Uuid
+  docType      String   @map("doc_type") @db.VarChar(60)
+  docName      String   @map("doc_name") @db.VarChar(180)
+  storageKey   String   @map("storage_key") @db.VarChar(255)
+  notes        String?  @db.VarChar(255)
+  uploadedById String?  @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  farmer       Farmer   @relation(fields: [farmerId], references: [id], onDelete: Restrict)
+  uploadedBy   User?    @relation("DocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([farmerId])
+  @@map("farmer_documents")
+}
+
+// ============================================================================
+// SUGARCANE SUPPLY & WEIGHMENT
+// ============================================================================
+
+model SugarcaneDelivery {
+  id                String            @id @default(uuid()) @db.Uuid
+  supplyCode        String            @unique @map("supply_code") @db.VarChar(30)
+  farmerId          String            @map("farmer_id") @db.Uuid
+  cropSeasonId      String?           @map("crop_season_id") @db.Uuid
+  seasonLabel       String            @map("season_label") @db.VarChar(60)
+  deliveryDate      DateTime          @map("delivery_date") @db.Date
+  vehicleNumber     String            @map("vehicle_number") @db.VarChar(30)
+  sugarcaneVariety  String            @map("sugarcane_variety") @db.VarChar(80)
+  netWeightTonnes   Decimal           @map("net_weight_tonnes") @db.Decimal(12, 3)
+  qualityGrade      QualityGrade      @default(A) @map("quality_grade")
+  brixPercent       Decimal?          @map("brix_percent") @db.Decimal(5, 2)
+  receiptNumber     String            @unique @map("receipt_number") @db.VarChar(40)
+  notes             String?           @db.VarChar(300)
+  recordedById      String?           @map("recorded_by_id") @db.Uuid
+  deletedAt         DateTime?         @map("deleted_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  farmer            Farmer            @relation(fields: [farmerId], references: [id], onDelete: Restrict)
+  cropSeason        CropSeason?       @relation(fields: [cropSeasonId], references: [id], onDelete: SetNull)
+  recordedBy        User?             @relation("DeliveryRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  weighmentRecords  WeighmentRecord[]
+
+  @@index([farmerId, deliveryDate])
+  @@index([cropSeasonId])
+  @@index([deliveryDate])
+  @@index([deletedAt])
+  @@map("sugarcane_deliveries")
+}
+
+model WeighmentRecord {
+  id                String             @id @default(uuid()) @db.Uuid
+  weighmentCode     String             @unique @map("weighment_code") @db.VarChar(30)
+  farmerId          String             @map("farmer_id") @db.Uuid
+  deliveryId        String?            @map("delivery_id") @db.Uuid
+  vehicleNumber     String             @map("vehicle_number") @db.VarChar(30)
+  grossWeightTonnes Decimal            @map("gross_weight_tonnes") @db.Decimal(12, 3)
+  tareWeightTonnes  Decimal            @map("tare_weight_tonnes") @db.Decimal(12, 3)
+  netWeightTonnes   Decimal            @map("net_weight_tonnes") @db.Decimal(12, 3)
+  weighmentDate     DateTime           @map("weighment_date") @db.Timestamptz(6)
+  weighbridgeRef    String             @map("weighbridge_ref") @db.VarChar(50)
+  notes             String?            @db.VarChar(300)
+  recordedById      String?            @map("recorded_by_id") @db.Uuid
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  farmer            Farmer             @relation(fields: [farmerId], references: [id], onDelete: Restrict)
+  delivery          SugarcaneDelivery? @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+  recordedBy        User?              @relation("WeighmentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([farmerId, weighmentDate])
+  @@index([deliveryId])
+  @@index([weighmentDate])
+  @@map("weighment_records")
+}
+
+// ============================================================================
+// PAYMENTS & LEDGER
+// ============================================================================
+
+model Payment {
+  id                  String               @id @default(uuid()) @db.Uuid
+  paymentCode         String               @unique @map("payment_code") @db.VarChar(30)
+  farmerId            String               @map("farmer_id") @db.Uuid
+  cropSeasonId        String?              @map("crop_season_id") @db.Uuid
+  sugarcaneQuantity   Decimal              @map("sugarcane_quantity") @db.Decimal(12, 3)
+  ratePerTonne        Decimal              @map("rate_per_tonne") @db.Decimal(14, 2)
+  totalPayable        Decimal              @map("total_payable") @db.Decimal(14, 2)
+  previousOutstanding Decimal              @default(0.00) @map("previous_outstanding") @db.Decimal(14, 2)
+  advancePayment      Decimal              @default(0.00) @map("advance_payment") @db.Decimal(14, 2)
+  amountPaid          Decimal              @default(0.00) @map("amount_paid") @db.Decimal(14, 2)
+  remainingBalance    Decimal              @map("remaining_balance") @db.Decimal(14, 2)
+  paymentDate         DateTime             @map("payment_date") @db.Date
+  paymentReference    String?              @map("payment_reference") @db.VarChar(80)
+  paymentStatus       PaymentStatus        @default(PENDING) @map("payment_status")
+  notes               String?              @db.VarChar(300)
+  createdById         String?              @map("created_by_id") @db.Uuid
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  farmer              Farmer               @relation(fields: [farmerId], references: [id], onDelete: Restrict)
+  cropSeason          CropSeason?          @relation(fields: [cropSeasonId], references: [id], onDelete: SetNull)
+  createdBy           User?                @relation("PaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  transactions        PaymentTransaction[]
+
+  @@index([farmerId, paymentDate])
+  @@index([paymentStatus])
+  @@index([cropSeasonId])
+  @@map("payments")
+}
+
+model PaymentTransaction {
+  id              String                 @id @default(uuid()) @db.Uuid
+  paymentId       String                 @map("payment_id") @db.Uuid
+  farmerId        String                 @map("farmer_id") @db.Uuid
+  transactionType PaymentTransactionType @map("transaction_type")
+  amount          Decimal                @db.Decimal(14, 2)
+  paymentMode     PaymentMode            @default(NEFT) @map("payment_mode")
+  referenceNumber String                 @map("reference_number") @db.VarChar(80)
+  transactionDate DateTime               @map("transaction_date") @db.Timestamptz(6)
+  remarks         String?                @db.VarChar(255)
+  recordedById    String?                @map("recorded_by_id") @db.Uuid
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment         Payment                @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  farmer          Farmer                 @relation(fields: [farmerId], references: [id], onDelete: Restrict)
+  recordedBy      User?                  @relation("TxnRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@index([farmerId, transactionDate])
+  @@map("payment_transactions")
+}
+
+// ============================================================================
+// AUDIT LOGS & AI CONFIRMATIONS
+// ============================================================================
+
+model AuditLog {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String?   @map("user_id") @db.Uuid
+  userEmail  String?   @map("user_email") @db.VarChar(160)
+  userRole   String?   @map("user_role") @db.VarChar(40)
+  actorType  ActorType @default(USER) @map("actor_type")
+  action     String    @db.VarChar(100)
+  entityType String    @map("entity_type") @db.VarChar(60)
+  entityId   String?   @map("entity_id") @db.VarChar(80)
+  details    Json?
+  ipAddress  String?   @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model AiPendingConfirmation {
+  id          String             @id @default(uuid()) @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  toolName    String             @map("tool_name") @db.VarChar(80)
+  toolArgs    Json               @map("tool_args")
+  summary     String             @db.VarChar(500)
+  status      ConfirmationStatus @default(PENDING)
+  resultData  Json?              @map("result_data")
+  expiresAt   DateTime           @map("expires_at") @db.Timestamptz(6)
+  resolvedAt  DateTime?          @map("resolved_at") @db.Timestamptz(6)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([expiresAt])
+  @@map("ai_pending_confirmations")
+}
